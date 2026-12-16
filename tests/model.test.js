@@ -1044,6 +1044,52 @@ console.log("fixtures:", fixtures.join(" "))
   assert.strictEqual(m1.cpuName, "Icestorm-M1 + Firestorm-M1", "ARM clusters joined")
 }
 
+// Remote arguments survive the remote shell's word splitting.
+for (const word of ["dynamic", "it's", "a b  c", "$(id) `id` \"x\" \\ ;|&", ""]) {
+  assert.strictEqual(execSync("sh -c " + Model.shellQuote("printf %s " + Model.shellQuote(word))).toString(),
+    word, "shellQuote round-trips " + JSON.stringify(word))
+}
+assert.deepStrictEqual(Model.killArgs({ pid: "42", user: "me", comm: "zen-bin --x\uFFFD" }, "KILL"),
+  ["kill", "42", "KILL", "me", "zen-bin --x"], "kill args drop a cut UTF-8 tail")
+assert.strictEqual(Model.killArgs({ pid: "42", user: "me", comm: "x" }, "-9; reboot")[2], "TERM",
+  "anything but KILL terminates")
+
+// sample.sh kill signals only the process the panel showed: same pid,
+// same owner, same command line (a prefix only when the sampler cut it).
+{
+  const { spawn, spawnSync } = require("child_process")
+  const sampled = pid => Model.parsePs(execSync(
+    "ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,args= | cut -c1-170").toString().split("\n"))
+    .find(p => p.pid === String(pid))
+  // A signalled child stays a zombie until this synchronous script
+  // yields, so "dead" is state Z, not a missing pid.
+  const alive = pid => !/^\S+ \(.*\) Z /.test(fs.readFileSync("/proc/" + pid + "/stat", "utf8"))
+  const kill = (proc, sig) => spawnSync("bash", [script].concat(Model.killArgs(proc, sig))).status
+  const settle = () => execSync("sleep 0.2")
+
+  const short = spawn("sleep", ["300"], { stdio: "ignore" })
+  const shortProc = sampled(short.pid)
+  assert.strictEqual(shortProc.comm, "sleep 300")
+  assert.strictEqual(kill({ ...shortProc, comm: "sleep 30" }, "TERM"), 3, "a whole command line must match exactly")
+  assert.strictEqual(kill({ ...shortProc, user: shortProc.user + "x" }, "TERM"), 3, "owner must match")
+  assert.strictEqual(kill({ ...shortProc, pid: "0" }, "TERM"), 3, "a vanished pid is refused")
+  settle()
+  assert.ok(alive(short.pid), "refused kills send nothing")
+  assert.strictEqual(kill(shortProc, "TERM"), 0, "the shown process is signalled")
+  settle()
+  assert.ok(!alive(short.pid), "terminated")
+
+  const long = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300000)", "x".repeat(300)], { stdio: "ignore" })
+  const longProc = sampled(long.pid)
+  assert.ok(longProc.comm.length < 170, "the sampler cut the long command line")
+  assert.strictEqual(kill({ ...longProc, comm: longProc.comm.slice(0, -1) + "y" }, "KILL"), 3, "cut prefix must match")
+  settle()
+  assert.ok(alive(long.pid))
+  assert.strictEqual(kill(longProc, "KILL"), 0, "a cut command line matches as a prefix")
+  settle()
+  assert.ok(!alive(long.pid), "killed")
+}
+
 console.log("bar text:", barText)
 console.log("cpu temp:", Model.fmtTemp(barData.cpuTemp), "gpus:", sample.gpus.length,
   "disks:", sample.disks.map(d => d.mount).join(" "),

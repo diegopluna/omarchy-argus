@@ -133,18 +133,19 @@ Singleton {
 
   function refresh(force) { view.refresh(force) }
 
-  // A PROC-tab process belongs to the machine on screen; a device's is
-  // signalled over the same multiplexed connection the sampler uses.
-  function killProcess(pid, sig) {
-    var signal = "-" + (sig === "KILL" ? "KILL" : "TERM")
-    var pidText = String(parseInt(pid, 10))
-    if (!view.remote) {
-      Quickshell.execDetached(["kill", signal, pidText])
-      return
+  // A PROC-tab process belongs to the machine it was shown for, named by
+  // hostId when the kill was armed — not whichever machine is on screen
+  // when it is confirmed. A device's is signalled over the same
+  // multiplexed connection the sampler uses, and sample.sh's kill mode
+  // checks the pid still runs the shown process before signalling it.
+  // False if that machine is gone.
+  function killProcess(hostId, proc, sig) {
+    for (var i = 0; i < hosts.length; i++) {
+      if (hosts[i].hostId !== hostId) continue
+      Quickshell.execDetached(hosts[i].sampler(Model.killArgs(proc, sig)))
+      return true
     }
-    Quickshell.execDetached(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-      "-o", "ControlMaster=auto", "-o", "ControlPath=" + (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/argus-ssh-%C",
-      "-o", "ControlPersist=120", "--", view.sshTarget, "kill " + signal + " " + pidText])
+    return false
   }
 
   // The MangoHud config lives beside the flight recorder.
