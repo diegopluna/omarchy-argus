@@ -563,21 +563,29 @@ function shellQuote(s) {
 }
 
 // What sample.sh's kill mode needs to recognise a process it is asked to
-// signal: the pid, the sampled owner, and the sampled command line. The
+// signal: the pid, its sampled start time, owner and command line. The
 // sampler cuts lines by byte, which can split a UTF-8 character; its
 // replacement character would never match, so it is dropped.
 function killArgs(proc, sig) {
   return ["kill", String(parseInt(proc.pid, 10)), sig === "KILL" ? "KILL" : "TERM",
-    String(proc.user || ""), String(proc.comm || "").replace(/\uFFFD+$/, "")]
+    String(proc.start || ""), String(proc.user || ""), String(proc.comm || "").replace(/\uFFFD+$/, "")]
 }
 
-// ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,args= lines; args is last so its
-// spaces survive. Pre-0.10 four-field lines (pid pcpu pmem args) still
-// parse, for older captures.
+// ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,lstart=,args= lines; args is last
+// so its spaces survive. lstart ("Wed Dec  6 09:27:20 2026", in the C
+// locale) is kept with single spaces as `start`, which identifies the
+// process instance for a kill. Captures without lstart, and pre-0.10
+// four-field lines (pid pcpu pmem args), still parse with no start.
 function parsePs(lines) {
   var result = []
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim()
+    var started = line.match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.+)$/)
+    if (started) {
+      result.push({ pid: started[1], user: started[2], cpu: Number(started[3]), mem: Number(started[4]), threads: Number(started[5]),
+        start: started[6].replace(/\s+/g, " "), comm: started[7] })
+      continue
+    }
     var match = line.match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(.+)$/)
     if (match) {
       result.push({ pid: match[1], user: match[2], cpu: Number(match[3]), mem: Number(match[4]), threads: Number(match[5]), comm: match[6] })

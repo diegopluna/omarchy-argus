@@ -368,7 +368,7 @@ Panel {
       hostId: host.hostId,
       hostLabel: host.label,
       remote: host.remote,
-      proc: { pid: proc.pid, user: proc.user, comm: proc.comm },
+      proc: { pid: proc.pid, start: proc.start, user: proc.user, comm: proc.comm },
       name: Model.procDisplay(proc.comm).split(" ")[0].replace(/[<>&]/g, ""),
       sig: sig
     }
