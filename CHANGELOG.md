@@ -4,7 +4,7 @@ All notable changes to Argus are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.3.2] — 2026-12-16
 
 ### Fixed
 - **Confirming a Terminate or Kill −9 could signal a process on the wrong
