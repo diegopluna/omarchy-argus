@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Emits one system sample as sectioned plain text; parsed by Model.js.
 #
-# Usage: sample.sh [static|dynamic [flags...]|ps|health|kill PID SIG USER ARGS]
+# Usage: sample.sh [static|dynamic [flags...]|ps|health|kill PID SIG START USER ARGS]
 #   static  — hardware identity that never changes while the shell runs
 #             (hostname, CPU model, disk models/topology, GPU names)
 #   dynamic — everything that moves; sampled every tick. Flags:
@@ -56,18 +56,26 @@ rtrim() {
   REPLY="${1%"${1##*[![:space:]]}"}"
 }
 
+# ps with English start times (lstart), so the sample and a kill's check
+# print them identically and Model.js can parse them; LC_CTYPE keeps how
+# the command lines render non-ASCII as the user has it.
+ps_c() {
+  LC_CTYPE="${LC_ALL:-${LC_CTYPE:-}}" LC_ALL= LC_TIME=C ps "$@"
+}
+
 emit_ps() {
   # The process table, one ps call; the model sorts/filters/caps it.
   # args= instead of comm=: comm truncates at 15 chars ("Isolated Web Co");
   # cut keeps browser-length command lines bounded. user:16 fixed-width so
-  # spaces in args stay unambiguous; nlwp is the thread count. The full
-  # table ships only when the PROC tab is watching; the CPU-sorted top 60
-  # covers Home, attribution, and the kept-last preview.
+  # spaces in args stay unambiguous; nlwp is the thread count; lstart is
+  # the start time, which with the pid names one process instance for a
+  # kill. The full table ships only when the PROC tab is watching; the
+  # CPU-sorted top 60 covers Home, attribution, and the kept-last preview.
   echo '###PS'
   if [ "$1" = "full" ]; then
-    ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,args= --sort=-pcpu 2>/dev/null | cut -c1-170
+    ps_c axo pid=,user:16=,pcpu=,pmem=,nlwp=,lstart=,args= --sort=-pcpu 2>/dev/null | cut -c1-195
   else
-    ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,args= --sort=-pcpu 2>/dev/null | head -n 60 | cut -c1-170
+    ps_c axo pid=,user:16=,pcpu=,pmem=,nlwp=,lstart=,args= --sort=-pcpu 2>/dev/null | head -n 60 | cut -c1-195
   fi
 }
 
@@ -76,21 +84,26 @@ if [ "$mode" = "ps" ]; then
   exit 0
 fi
 
-# kill PID TERM|KILL USER ARGS — signal a process the PROC tab showed,
-# only if that pid still belongs to the same user and still runs the
-# same command line. The pid may have exited and been reused between the
-# sample and the confirmation. ARGS is the sampled command line.
+# kill PID TERM|KILL START USER ARGS — signal a process the PROC tab
+# showed, only if that pid is still the same process: started at the
+# same second (pids are handed out in sequence, so a pid comes back only
+# after the whole range wraps — never twice in one second), owned by the
+# same user, running the same command line. START is the sampled lstart
+# with single spaces; ARGS is the sampled command line.
 if [ "$mode" = "kill" ]; then
-  pid="$2" sig="$3" want_user="$4" want_args="$5"
+  pid="$2" sig="$3" want_start="$4" want_user="$5" want_args="$6"
   case "$pid" in ''|*[!0-9]*) exit 2 ;; esac
   case "$sig" in TERM|KILL) ;; *) exit 2 ;; esac
+  [ -n "$want_start" ] || exit 2
+  read -r d1 d2 d3 d4 d5 < <(ps_c -o lstart= -p "$pid" 2>/dev/null) || exit 3
+  [ "$d1 $d2 $d3 $d4 $d5" = "$want_start" ] || exit 3
   # user:16 matches the sampler's column, so a truncated "longname+"
   # compares equal; read trims the padding.
   read -r user < <(ps -o user:16= -p "$pid" 2>/dev/null) || exit 3
-  args=$(ps -o args= -p "$pid" 2>/dev/null) || exit 3
+  args=$(ps_c -o args= -p "$pid" 2>/dev/null) || exit 3
   if [ -n "$want_user" ] && [ "$user" != "$want_user" ]; then exit 3; fi
-  # emit_ps cuts lines at 170 bytes, and the columns before the command
-  # line take about 40 of them (up to ~50 when a pid or %CPU outgrows
+  # emit_ps cuts lines at 195 bytes, and the columns before the command
+  # line take about 65 of them (up to ~75 when a pid or %CPU outgrows
   # its column): a command line under 120 bytes was shown whole and must
   # match exactly; a longer one may have been cut, so the shown part
   # must be a prefix of the live one.

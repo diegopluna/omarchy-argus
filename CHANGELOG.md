@@ -4,6 +4,18 @@ All notable changes to Argus are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **A kill could still reach a different process with the same pid and
+  command line.** 1.3.2 checked the owner and command line, but a
+  process that exited and was replaced by the same command under the
+  same pid while the confirmation was open would still match. The
+  process table now records each process's start time, and Argus only
+  signals a pid that started at the same second as the one shown — pids
+  are handed out in sequence and come back only after the whole range
+  wraps, so the pid and start time name one process.
+
 ## [1.3.2] — 2026-12-16
 
 ### Fixed

@@ -1049,17 +1049,28 @@ for (const word of ["dynamic", "it's", "a b  c", "$(id) `id` \"x\" \\ ;|&", ""])
   assert.strictEqual(execSync("sh -c " + Model.shellQuote("printf %s " + Model.shellQuote(word))).toString(),
     word, "shellQuote round-trips " + JSON.stringify(word))
 }
-assert.deepStrictEqual(Model.killArgs({ pid: "42", user: "me", comm: "zen-bin --x\uFFFD" }, "KILL"),
-  ["kill", "42", "KILL", "me", "zen-bin --x"], "kill args drop a cut UTF-8 tail")
+assert.deepStrictEqual(Model.killArgs({ pid: "42", start: "Wed Dec 6 09:27:20 2026", user: "me", comm: "zen-bin --x\uFFFD" }, "KILL"),
+  ["kill", "42", "KILL", "Wed Dec 6 09:27:20 2026", "me", "zen-bin --x"], "kill args drop a cut UTF-8 tail")
 assert.strictEqual(Model.killArgs({ pid: "42", user: "me", comm: "x" }, "-9; reboot")[2], "TERM",
   "anything but KILL terminates")
 
+// lstart names the process instance; captures without it still parse.
+{
+  const [started] = Model.parsePs(["   1451 root              1.9  0.7   21 Wed Dec  6 09:27:20 2026 Hyprland --flag"])
+  assert.strictEqual(started.start, "Wed Dec 6 09:27:20 2026", "lstart parsed with single spaces")
+  assert.strictEqual(started.comm, "Hyprland --flag", "lstart is not part of the command line")
+  assert.strictEqual(started.threads, 21)
+  assert.strictEqual(Model.parsePs(["  1451 root  1.9  0.7   21 Hyprland --flag"])[0].start, undefined)
+}
+
 // sample.sh kill signals only the process the panel showed: same pid,
-// same owner, same command line (a prefix only when the sampler cut it).
+// same start time, same owner, same command line (a prefix only when the
+// sampler cut it).
 {
   const { spawn, spawnSync } = require("child_process")
-  const sampled = pid => Model.parsePs(execSync(
-    "ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,args= | cut -c1-170").toString().split("\n"))
+  const sampled = pid => Model.parsePs(execSync("bash " + script + " ps").toString().split("\n"))
+    .concat(Model.parsePs(execSync("LC_TIME=C ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,lstart=,args= | cut -c1-195")
+      .toString().split("\n")))
     .find(p => p.pid === String(pid))
   // A signalled child stays a zombie until this synchronous script
   // yields, so "dead" is state Z, not a missing pid.
@@ -1073,6 +1084,11 @@ assert.strictEqual(Model.killArgs({ pid: "42", user: "me", comm: "x" }, "-9; reb
   assert.strictEqual(kill({ ...shortProc, comm: "sleep 30" }, "TERM"), 3, "a whole command line must match exactly")
   assert.strictEqual(kill({ ...shortProc, user: shortProc.user + "x" }, "TERM"), 3, "owner must match")
   assert.strictEqual(kill({ ...shortProc, pid: "0" }, "TERM"), 3, "a vanished pid is refused")
+  assert.ok(/^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d\d:\d\d:\d\d \d{4}$/.test(shortProc.start), "sampled start time")
+  const yearEarlier = shortProc.start.replace(/\d{4}$/, y => String(Number(y) - 1))
+  assert.strictEqual(kill({ ...shortProc, start: yearEarlier }, "TERM"), 3,
+    "a pid reused by the same command line (different start) is refused")
+  assert.strictEqual(kill({ ...shortProc, start: "" }, "TERM"), 2, "no start time, no kill")
   settle()
   assert.ok(alive(short.pid), "refused kills send nothing")
   assert.strictEqual(kill(shortProc, "TERM"), 0, "the shown process is signalled")
