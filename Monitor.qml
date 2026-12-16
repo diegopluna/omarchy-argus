@@ -197,6 +197,8 @@ Scope {
   // master turns a tick into one channel on an open connection instead of
   // a handshake, BatchMode never prompts, and the outer timeout bounds a
   // hung link. The destination follows `--`, so it can't be an option.
+  // ssh joins its arguments into one remote command line, so each one is
+  // quoted for the remote shell (a kill's command line has spaces).
   function sampler(args) {
     if (!remote) return ["bash", scriptPath].concat(args)
     return ["bash", "-c",
@@ -204,7 +206,7 @@ Scope {
       + '-o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ControlMaster=auto '
       + '-o "ControlPath=${XDG_RUNTIME_DIR:-/tmp}/argus-ssh-%C" -o ControlPersist=120 '
       + '-- "$target" bash -s -- "$@" < "$script"',
-      "argus-ssh", scriptPath, sshTarget].concat(args)
+      "argus-ssh", scriptPath, sshTarget].concat(args.map(Model.shellQuote))
   }
 
   // Two failed samples in a row mark a device unreachable (one dropped

@@ -303,9 +303,12 @@ Panel {
     return count
   }
 
-  // Process pending a kill confirmation: { pid, name, sig } or null;
-  // sig is "TERM" or "KILL".
+  // Process pending a kill confirmation: { hostId, hostLabel, remote, proc,
+  // name, sig } or null; sig is "TERM" or "KILL". Bound to the machine it
+  // was armed on, and dropped if the panel switches machines meanwhile.
   property var pendingKill: null
+  readonly property string viewHostId: Service.view.hostId
+  onViewHostIdChanged: pendingKill = null
 
   // ---- Process table state ---------------------------------------------
   // Filter text, sort column/direction, keyboard cursor row, and which
@@ -360,8 +363,12 @@ Panel {
   }
 
   function armKill(proc, sig) {
+    var host = Service.view
     pendingKill = {
-      pid: proc.pid,
+      hostId: host.hostId,
+      hostLabel: host.label,
+      remote: host.remote,
+      proc: { pid: proc.pid, user: proc.user, comm: proc.comm },
       name: Model.procDisplay(proc.comm).split(" ")[0].replace(/[<>&]/g, ""),
       sig: sig
     }
@@ -3831,13 +3838,15 @@ Panel {
           opened: root.pendingKill !== null
           message: root.pendingKill
             ? (root.pendingKill.sig === "KILL" ? "Force kill " : "Terminate ")
-              + root.pendingKill.name + " (PID " + root.pendingKill.pid + ")?"
+              + root.pendingKill.name + " (PID " + root.pendingKill.proc.pid + ")"
+              + (root.pendingKill.remote ? " on " + root.pendingKill.hostLabel : "") + "?"
             : ""
           confirmText: root.pendingKill && root.pendingKill.sig === "KILL" ? "Kill −9" : "Terminate"
           fontFamily: root.fontFamily
           onCanceled: root.pendingKill = null
           onConfirmed: {
-            Service.killProcess(root.pendingKill.pid, root.pendingKill.sig || "TERM")
+            var kill = root.pendingKill
+            Service.killProcess(kill.hostId, kill.proc, kill.sig || "TERM")
             root.pendingKill = null
             killRefresh.restart()
           }

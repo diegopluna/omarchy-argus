@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Emits one system sample as sectioned plain text; parsed by Model.js.
 #
-# Usage: sample.sh [static|dynamic [flags...]|ps|health]
+# Usage: sample.sh [static|dynamic [flags...]|ps|health|kill PID SIG USER ARGS]
 #   static  — hardware identity that never changes while the shell runs
 #             (hostname, CPU model, disk models/topology, GPU names)
 #   dynamic — everything that moves; sampled every tick. Flags:
@@ -20,6 +20,8 @@
 #             to attribute a fired alert while no panel is open.
 #   health  — drive SMART health via udisks2 (no root needed); sampled at
 #             startup and on panel open — wear moves in weeks, not ticks.
+#   kill    — signal a PROC-tab process after checking it is still the
+#             one that was shown (see below).
 #   (none)  — everything, for tests and one-shot use
 
 mode="${1:-all}"
@@ -72,6 +74,33 @@ emit_ps() {
 if [ "$mode" = "ps" ]; then
   emit_ps
   exit 0
+fi
+
+# kill PID TERM|KILL USER ARGS — signal a process the PROC tab showed,
+# only if that pid still belongs to the same user and still runs the
+# same command line. The pid may have exited and been reused between the
+# sample and the confirmation. ARGS is the sampled command line.
+if [ "$mode" = "kill" ]; then
+  pid="$2" sig="$3" want_user="$4" want_args="$5"
+  case "$pid" in ''|*[!0-9]*) exit 2 ;; esac
+  case "$sig" in TERM|KILL) ;; *) exit 2 ;; esac
+  # user:16 matches the sampler's column, so a truncated "longname+"
+  # compares equal; read trims the padding.
+  read -r user < <(ps -o user:16= -p "$pid" 2>/dev/null) || exit 3
+  args=$(ps -o args= -p "$pid" 2>/dev/null) || exit 3
+  if [ -n "$want_user" ] && [ "$user" != "$want_user" ]; then exit 3; fi
+  # emit_ps cuts lines at 170 bytes, and the columns before the command
+  # line take about 40 of them (up to ~50 when a pid or %CPU outgrows
+  # its column): a command line under 120 bytes was shown whole and must
+  # match exactly; a longer one may have been cut, so the shown part
+  # must be a prefix of the live one.
+  want_bytes=$(LC_ALL=C; echo "${#want_args}")
+  if [ "$want_bytes" -lt 120 ]; then
+    [ "$args" = "$want_args" ] || exit 3
+  else
+    case "$args" in "$want_args"*) ;; *) exit 3 ;; esac
+  fi
+  exec kill -s "$sig" "$pid"
 fi
 
 # Drive SMART health through udisks2's D-Bus API — the one SMART source

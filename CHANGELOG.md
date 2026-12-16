@@ -4,6 +4,20 @@ All notable changes to Argus are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **Confirming a Terminate or Kill −9 could signal a process on the wrong
+  machine, or a different process.** The dialog remembered only the pid,
+  and the signal went to whichever machine the panel showed when it was
+  confirmed. Switching machines while it was open sent it to the same pid
+  on the other one. The confirmation is now tied to the machine it was
+  opened on, names that machine when it is a device, and closes if the
+  panel switches machines. Before signalling, Argus checks on that
+  machine that the pid still belongs to the same user and runs the same
+  command line, so a pid that exited and was reused in the meantime is
+  left alone.
+
 ## [1.3.1] — 2026-12-16
 
 ### Fixed

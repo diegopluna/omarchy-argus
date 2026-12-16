@@ -557,6 +557,20 @@ function procDisplay(args) {
   return head.slice(head.lastIndexOf("/") + 1) + tail
 }
 
+// One POSIX-shell word: 'it'\''s' for it's.
+function shellQuote(s) {
+  return "'" + String(s).replace(/'/g, "'\\''") + "'"
+}
+
+// What sample.sh's kill mode needs to recognise a process it is asked to
+// signal: the pid, the sampled owner, and the sampled command line. The
+// sampler cuts lines by byte, which can split a UTF-8 character; its
+// replacement character would never match, so it is dropped.
+function killArgs(proc, sig) {
+  return ["kill", String(parseInt(proc.pid, 10)), sig === "KILL" ? "KILL" : "TERM",
+    String(proc.user || ""), String(proc.comm || "").replace(/\uFFFD+$/, "")]
+}
+
 // ps axo pid=,user:16=,pcpu=,pmem=,nlwp=,args= lines; args is last so its
 // spaces survive. Pre-0.10 four-field lines (pid pcpu pmem args) still
 // parse, for older captures.
@@ -2213,6 +2227,8 @@ if (typeof module !== "undefined") {
     parseDiskstats: parseDiskstats,
     parseFans: parseFans,
     parsePs: parsePs,
+    shellQuote: shellQuote,
+    killArgs: killArgs,
     topProcs: topProcs,
     filterProcs: filterProcs,
     sortProcs: sortProcs,
