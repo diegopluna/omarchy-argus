@@ -140,7 +140,7 @@ panel back to it.
 
 | Device view | DEVICES in SETUP | Unreachable device |
 |---|---|---|
-| ![Device view](screenshots/device-home.png) | ![Devices setup](screenshots/device-setup.png) | ![Offline device](screenshots/device-offline.png) |
+| ![Device view](screenshots/device-home.png) | ![Devices setup](screenshots/device-config.png) | ![Offline device](screenshots/device-offline.png) |
 
 Nothing is installed on the other machine. Argus streams the same
 `sample.sh` it runs locally to `bash -s` over ssh, so the device needs
