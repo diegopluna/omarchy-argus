@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 
 // Shared state for every bar surface: a Monitor for this machine, one per
@@ -242,10 +243,10 @@ Singleton {
     Quickshell.env("MANGOHUD_CONFIGFILE") === mangoConfPath
 
   readonly property string mangoConf: Model.mangohudConfig(mango, {
-    text: Model.mangoColor(Color.foreground),
-    background: Model.mangoColor(Color.background),
-    accent: Model.mangoColor(Color.accent),
-    urgent: Model.mangoColor(Color.bar.active)
+    text: Model.mangoColor(Commons.Color.foreground),
+    background: Model.mangoColor(Commons.Color.background),
+    accent: Model.mangoColor(Commons.Color.accent),
+    urgent: Model.mangoColor(Commons.Color.bar.active)
   })
 
   onMangoConfChanged: _writeMangoConf()

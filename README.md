@@ -99,15 +99,18 @@ bindd = SUPER SHIFT, P, Processes, exec, sh -c 'omarchy-shell io.github.diegoplu
 ## Install
 
 ```bash
-git clone https://github.com/diegopluna/omarchy-argus \
-  ~/.config/omarchy/plugins/io.github.diegopluna.argus
-omarchy plugin enable io.github.diegopluna.argus
+omarchy plugin add https://github.com/diegopluna/omarchy-argus --enable
 ```
 
+`omarchy plugin update io.github.diegopluna.argus` pulls new versions.
+
 Requires only tools an Omarchy install already has: `bash`, `coreutils`,
-`df`, `ps` (procps), `lsblk` (util-linux), and `lspci` (pciutils) for GPU
-names. On NVIDIA systems, `nvidia-smi` (which ships with the driver)
-provides GPU stats. Optional: `btop` (right-click launch), and
+`df`, `ps` (procps), `lsblk` and `lscpu` (util-linux), `lspci` (pciutils)
+for GPU names, `ip` and `iw` for the NET tab, `busctl` (systemd) to read
+drive health from udisks2, and `notify-send` for alerts. On NVIDIA
+systems, `nvidia-smi` (which ships with the driver) provides GPU stats.
+Watching other machines uses your `ssh` client and its config; nothing is
+installed on them. Optional: `btop` (right-click launch), and
 `mangohud` (`sudo pacman -S mangohud` — not part of Omarchy) for the
 GAME tab's in-game HUD; its test window uses `mpv`, which Omarchy's
 base install ships. Without MangoHud everything else works and the
@@ -116,12 +119,11 @@ GAME tab says what's missing.
 ## Uninstall
 
 ```bash
-omarchy plugin disable io.github.diegopluna.argus
-rm -rf ~/.config/omarchy/plugins/io.github.diegopluna.argus
+omarchy plugin remove io.github.diegopluna.argus
 rm -rf ~/.local/state/argus
 ```
 
-Disabling removes the widget from the bar; the only state Argus writes is
+Removing takes the widget off the bar; the only state Argus writes is
 its own entry in `~/.config/omarchy/shell.json` and the flight-recorder
 history at `~/.local/state/argus/history.json`.
 

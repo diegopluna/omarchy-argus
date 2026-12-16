@@ -4,6 +4,31 @@ All notable changes to Argus are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] — 2026-12-16
+
+### Fixed
+- **The bar froze for up to a tenth of a second on every sample while
+  the panel was open.** Every tab was built at once and only hidden, so
+  each tick re-ran the bindings of all thirteen, and the PROC table and
+  TEMP sensor rows were torn down and rebuilt from scratch whether or
+  not they were on screen. Only the tab on screen is built now, the
+  process table is only sorted and filtered while PROC is showing, and
+  the PROC and TEMP rows update in place instead of being recreated.
+  With the panel open, the main thread's longest stall per tick went
+  from 50–115 ms (150–200 ms on ticks that read temperatures) to under
+  10 ms. The process filter is kept across tab switches.
+- **Theme colours came through as `undefined` on Qt 6.12.** An
+  unqualified `Color` no longer resolves to Omarchy's theme there, which
+  left the panel's accents blank and made the MangoHud config binding
+  throw. Theme colours now go through `import qs.Commons as Commons`, as
+  the plugin store asks.
+
+### Changed
+- Every text the panel draws sets `textFormat: Text.PlainText`, per the
+  store's plugin UI safety rules.
+- The README installs with `omarchy plugin add … --enable`, removes with
+  `omarchy plugin remove`, and lists every command Argus runs.
+
 ## [1.3.0] — 2026-11-17
 
 ### Added
