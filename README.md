@@ -30,8 +30,8 @@ every commit.
 
 CPU usage, CPU temperature, RAM usage, GPU usage, GPU temperature, VRAM
 usage, disk usage, disk I/O, network throughput, load average, and battery
-(shown only on machines that have one). Pick any subset and arrange the
-order in the panel's **SETUP** tab; the choice persists to
+(shown only on machines that have one). In the panel's **SETUP** tab,
+choose which metrics to show and in what order. Argus saves your choices in
 `~/.config/omarchy/shell.json`.
 
 ## Panel tabs
