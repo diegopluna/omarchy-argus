@@ -109,7 +109,7 @@ function thresholdsFrom(settings) {
 // topology) so the per-tick dynamic text is parsed alone instead of
 // re-parsing the concatenated static half every tick; without it,
 // identity comes from the text itself (tests, fixtures, one-shots).
-function parseSample(text, staticCtx) {
+function parseSample(text, staticCtx, previousNv, now) {
   var sections = {}
   var current = null
   var lines = String(text || "").split("\n")
@@ -126,6 +126,7 @@ function parseSample(text, staticCtx) {
   var diskLinks = staticCtx ? staticCtx.diskLinks : parseDiskLinks(sections.DISKLINKS || [])
   var gpuNames = staticCtx ? staticCtx.gpuNames : parseGpuNames(sections.GPUNAMES || [])
   var gpuPdev = staticCtx ? staticCtx.gpuPdev : parseGpuPdev(sections.GPUPDEV || [])
+  var nv = nvidiaPower(sections.NVPOWER || [], previousNv || {}, now || Date.now())
   var nvidiaLines = sections.NVIDIA || []
   var nvidiaSuspended = nvidiaLines.length > 0 && nvidiaLines[0].trim() === "suspended"
   // 0.10 samples one full PS table; pre-0.10 captures carry the two
@@ -152,8 +153,9 @@ function parseSample(text, staticCtx) {
     fans: parseFans(sections.FAN || []),
     gpus: parseGpus(sections.GPU || [], gpuNames)
       .concat(parseIntelGpus(sections.GPUINTEL || [], gpuNames))
-      .concat(nvidiaSuspended ? [] : parseNvidia(nvidiaLines)),
-    nvidiaSuspended: nvidiaSuspended,
+      .concat(nvidiaSuspended ? [] : parseNvidia(nvidiaLines)).concat(nv.cards),
+    nvidiaSuspended: nvidiaSuspended || nv.suspended,
+    nvState: nv.state,
     psAll: psAll,
     psCpu: psAll.length > 0 ? topProcs(psAll, "cpu") : parsePs(sections.PSCPU || []),
     psMem: psAll.length > 0 ? topProcs(psAll, "mem") : parsePs(sections.PSMEM || []),
@@ -812,6 +814,60 @@ function parseIntelGpus(lines, names) {
   return result
 }
 
+// Keep timers per host and PCI function. Never pass arbitrary remote text
+// back as a sampler argument. A clock step backwards must not stall polling.
+function nvidiaQuietArgs(state, now) {
+  var args = []
+  for (var id in state) {
+    var left = state[id].until - now
+    if (left > 0 && left <= 60000 && /^[0-9a-f]{4,8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/i.test(id))
+      args.push("nvquiet=" + id)
+  }
+  return args
+}
+
+// PCI active includes the driver's autosuspend delay. Two idle observations
+// buy 35 seconds without NVML calls. Back off to 60s if still awake and idle.
+// A suspended observation discards the timer so the next wake is live.
+function nvidiaPower(lines, previous, now) {
+  var state = {}, cards = [], suspended = false
+  for (var i = 0; i < lines.length; i++) {
+    var fields = lines[i].split("|")
+    var id = fields[0], status = fields[1], control = fields[2]
+    if (!/^[0-9a-f]{4,8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/i.test(id)) continue
+    var old = previous[id] || {}
+    var asleep = status === "suspended"
+    suspended = suspended || asleep
+    var row = fields.slice(3).join("|").split(",")
+    var gpu = parseNvidia([row.slice(4).join(",")])[0]
+    var next = { gpu: gpu || old.gpu, idle: 0, until: 0 }
+    if (control !== "on" && status === "active") {
+      if (!gpu && old.until > now && old.until - now <= 60000) {
+        next = old
+      } else {
+        // CUDA and video workloads can have low graphics activity. Keep
+        // sampling high performance states even between bursts of work.
+        var busy = gpu && (gpu.busy > 0 || Number(row[0]) > 0 || Number(row[1]) > 0 ||
+          Number(row[2]) > 0 || /^P[0-3]$/.test(row[3].trim()))
+        if (!busy) {
+          next.idle = (old.idle || 0) + 1
+          if (next.idle >= 2 || !gpu) next.until = now + (next.idle > 2 ? 60000 : 35000)
+        }
+      }
+    }
+    state[id] = next
+    if (gpu) cards.push(gpu)
+    else if (next.gpu) {
+      var card = markGpuAsleep(next.gpu)
+      card.asleep = asleep
+      card.paused = !asleep
+      card.vramUsed = NaN
+      cards.push(card)
+    }
+  }
+  return { state: state, cards: cards, suspended: suspended }
+}
+
 // nvidia-smi --format=csv,noheader,nounits lines:
 //   "0, NVIDIA GeForce RTX 3080, 5, 45, 1024, 10240, 98.5"
 // (index, name, util %, temp °C, memory used MiB, memory total MiB,
@@ -1311,7 +1367,7 @@ var HISTORY_LEN = 60
 
 function pushHistory(list, value, max) {
   var result = (list || []).slice()
-  result.push(isFinite(value) ? value : 0)
+  result.push(value === null ? null : isFinite(value) ? value : 0)
   var cap = max || HISTORY_LEN
   while (result.length > cap) result.shift()
   return result
@@ -1364,9 +1420,10 @@ function pushHourHist(hour, values, nowMs, slotSec) {
     var prev = (hour && hour[key]) || { values: [], acc: NaN }
     var v = Number(values[key])
     if (!isFinite(v)) v = 0
-    var acc = isFinite(prev.acc) ? Math.max(prev.acc, v) : v
+    // Explicit null means telemetry was paused. Keep real peaks in mixed slots.
+    var acc = values[key] === null ? prev.acc : isFinite(prev.acc) ? Math.max(prev.acc, v) : v
     next[key] = close
-      ? { values: pushHistory(prev.values, acc), acc: NaN }
+      ? { values: pushHistory(prev.values, isFinite(acc) ? acc : null), acc: NaN }
       : { values: prev.values, acc: acc }
   }
   if (close) next.since = nowMs
@@ -1389,7 +1446,7 @@ function serializeHistory(hour, day, alerts, nowMs) {
       var key = HOUR_KEYS[i]
       var entry = (ring && ring[key]) || { values: [], acc: NaN }
       out[key] = {
-        values: entry.values.map(function(v) { return Math.round(v) }),
+        values: entry.values.map(function(v) { return v === null ? null : Math.round(v) }),
         acc: isFinite(entry.acc) ? Math.round(entry.acc) : null
       }
     }
@@ -1439,7 +1496,7 @@ function restoreHistory(text, nowMs) {
       var entry = ring[key]
       if (!entry || !(entry.values instanceof Array)) continue
       var values = []
-      for (var j = 0; j < entry.values.length && j < HISTORY_LEN; j++) values.push(Number(entry.values[j]) || 0)
+      for (var j = 0; j < entry.values.length && j < HISTORY_LEN; j++) values.push(entry.values[j] === null ? null : Number(entry.values[j]) || 0)
       var acc = entry.acc === null || entry.acc === undefined ? NaN : Number(entry.acc)
       out[key] = { values: values, acc: isFinite(acc) ? acc : NaN }
     }
@@ -1727,7 +1784,7 @@ function metricValue(key, data, pad) {
     case "ram": return p3(fmtPct(data.memPct))
     case "gpu": return data.gpu && !data.gpu.asleep && isFinite(data.gpu.busy) ? p3(fmtPct(data.gpu.busy)) : ""
     case "gputemp": return data.gpu && !data.gpu.asleep && isFinite(data.gpu.celsius) ? p3(fmtTemp(data.gpu.celsius)) : ""
-    case "vram": return data.gpu && !data.gpu.asleep && gpuMemTotal(data.gpu) > 0 ? p3(fmtPct(100 * gpuMemUsed(data.gpu) / gpuMemTotal(data.gpu))) : ""
+    case "vram": return data.gpu && !data.gpu.asleep && !data.gpu.paused && gpuMemTotal(data.gpu) > 0 ? p3(fmtPct(100 * gpuMemUsed(data.gpu) / gpuMemTotal(data.gpu))) : ""
     case "disk": return data.disk ? p3(fmtPct(100 * data.disk.used / data.disk.size)) : ""
     case "io": return data.io ? "R" + p4(fmtRateShort(data.io.read)) + " W" + p4(fmtRateShort(data.io.write)) : ""
     case "net": return data.netAggregate
@@ -1751,7 +1808,7 @@ function metricUrgent(key, data, th) {
     case "gpu": return !!(data.gpu && !data.gpu.asleep && isFinite(data.gpu.busy) && data.gpu.busy >= th.gpuPct)
     case "gputemp": return !!(data.gpu && !data.gpu.asleep && isFinite(data.gpu.celsius) && data.gpu.celsius >= th.gpuTempC)
     case "drivetemp": return !!(data.driveTemp && isFinite(data.driveTemp.celsius) && data.driveTemp.celsius >= th.driveTempC)
-    case "vram": return !!(data.gpu && !data.gpu.asleep && gpuMemTotal(data.gpu) > 0 && 100 * gpuMemUsed(data.gpu) / gpuMemTotal(data.gpu) >= th.vramPct)
+    case "vram": return !!(data.gpu && !data.gpu.asleep && !data.gpu.paused && gpuMemTotal(data.gpu) > 0 && 100 * gpuMemUsed(data.gpu) / gpuMemTotal(data.gpu) >= th.vramPct)
     case "disk": return !!(data.disk && data.disk.size > 0 && 100 * data.disk.used / data.disk.size >= th.diskPct)
     case "load": return (Number(data.cores) || 0) > 0 && data.load1 >= data.cores
     case "bat": return !!(data.battery && !data.battery.charging && isFinite(data.battery.pct) && data.battery.pct <= th.batPct)
@@ -1841,7 +1898,7 @@ function alertNowText(entry, data, driveHealth) {
     case "ram": return fmtPct(data.memPct)
     case "gpu": return data.gpu && !data.gpu.asleep && isFinite(data.gpu.busy) ? fmtPct(data.gpu.busy) : ""
     case "gputemp": return data.gpu && !data.gpu.asleep && isFinite(data.gpu.celsius) ? fmtTemp(data.gpu.celsius) : ""
-    case "vram": return data.gpu && !data.gpu.asleep && gpuMemTotal(data.gpu) > 0
+    case "vram": return data.gpu && !data.gpu.asleep && !data.gpu.paused && gpuMemTotal(data.gpu) > 0
       ? fmtPct(100 * gpuMemUsed(data.gpu) / gpuMemTotal(data.gpu)) : ""
     case "disk": return data.disk && data.disk.size > 0 ? fmtPct(100 * data.disk.used / data.disk.size) : ""
     case "drivetemp": return data.driveTemp && isFinite(data.driveTemp.celsius) ? fmtTemp(data.driveTemp.celsius) : ""
@@ -2289,6 +2346,8 @@ if (typeof module !== "undefined") {
     padValue: padValue,
     prettyGpuName: prettyGpuName,
     parseNvidia: parseNvidia,
+    nvidiaQuietArgs: nvidiaQuietArgs,
+    nvidiaPower: nvidiaPower,
     markGpuAsleep: markGpuAsleep,
     primaryGpu: primaryGpu,
     primaryFirstGpus: primaryFirstGpus,

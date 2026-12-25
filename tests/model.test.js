@@ -1107,6 +1107,8 @@ assert.strictEqual(Model.killArgs({ pid: "42", user: "me", comm: "x" }, "-9; reb
   assert.ok(!alive(long.pid), "killed")
 }
 
+require("./nvidia.test.js")
+
 console.log("bar text:", barText)
 console.log("cpu temp:", Model.fmtTemp(barData.cpuTemp), "gpus:", sample.gpus.length,
   "disks:", sample.disks.map(d => d.mount).join(" "),
