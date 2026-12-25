@@ -637,8 +637,8 @@ Panel {
           return { label: g.label, name: g.name, busyPct: g.busy, tempC: g.celsius,
             vramUsed: g.vramUsed, vramTotal: g.vramTotal,
             gttUsed: g.gttUsed || 0, gttTotal: g.gttTotal || 0, apu: g.apu === true,
-            memUsed: Model.gpuMemUsed(g), memTotal: Model.gpuMemTotal(g),
-            powerW: g.powerW, asleep: g.asleep === true }
+            memUsed: g.paused ? null : Model.gpuMemUsed(g), memTotal: Model.gpuMemTotal(g),
+            powerW: g.powerW, asleep: g.asleep === true, paused: g.paused === true }
         }),
         battery: Service.localMonitor.battery,
         disks: Service.localMonitor.disks.map(function(d) { return { mount: d.mount, used: d.used, size: d.size } }),
@@ -1680,7 +1680,7 @@ Panel {
 
                     DetailRow {
                       label: "State"
-                      value: modelData.asleep ? "Runtime-suspended (asleep)" : ""
+                      value: modelData.asleep ? "Runtime-suspended (asleep)" : modelData.paused ? "Telemetry paused" : ""
                     }
 
                     MeterRow {
@@ -1717,7 +1717,7 @@ Panel {
                     // ceiling adds GTT (shared system RAM), so meter the pool
                     // and break down where it comes from.
                     MeterRow {
-                      visible: !modelData.asleep && Model.gpuMemTotal(modelData) > 0
+                      visible: !modelData.asleep && !modelData.paused && Model.gpuMemTotal(modelData) > 0
                       label: (modelData.apu ? "Memory · " : "VRAM · ")
                         + Model.fmtBytes(Model.gpuMemUsed(modelData)) + " of " + Model.fmtBytes(Model.gpuMemTotal(modelData))
                       value: Model.gpuMemTotal(modelData) > 0 ? Model.fmtPct(100 * Model.gpuMemUsed(modelData) / Model.gpuMemTotal(modelData)) : ""
@@ -4229,7 +4229,7 @@ Panel {
         // Right-aligned: the last value fills the last slot; slots before
         // the series started stay empty.
         readonly property int vIndex: index - (Model.HISTORY_LEN - spark.values.length)
-        readonly property real value: vIndex >= 0 ? spark.values[vIndex] : 0
+        readonly property real value: vIndex >= 0 && spark.values[vIndex] !== null ? spark.values[vIndex] : 0
         readonly property real fraction: Math.max(0, Math.min(1, value / spark.peak))
         readonly property real rawHeight: (spark.height - 2) * fraction
         x: index * spark.slot

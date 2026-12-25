@@ -373,9 +373,20 @@ exposes no unprivileged busy counter, so usage is honestly marked
 unavailable rather than shown as zero. nvidia-smi is
 invoked only when `/proc/driver/nvidia/version` shows the driver is loaded,
 guarded by a 3-second timeout; `[N/A]` fields (e.g. utilization on some
-GPUs) degrade gracefully. While every NVIDIA card is runtime-suspended
-(`/sys/bus/pci/.../power/runtime_status`), Argus skips the query entirely so
-polling never keeps an Optimus dGPU awake, and shows the card as asleep.
+GPUs) degrade gracefully. Each host tracks NVIDIA cards by PCI address.
+For cards using automatic runtime power management, two idle readings
+start a 35-second break from NVIDIA queries, extending to 60 seconds if
+still idle. This gives the driver time to suspend. Graphics, memory,
+encoder or decoder activity and P0–P3 performance states keep live polling.
+Cards forced on continue sampling normally.
+
+During a break, Argus checks sysfs every tick and labels unavailable readings
+“Telemetry paused”. A suspended card is shown as asleep. An observed
+sleep/wake cycle cancels the break. Work starting during a break without
+an observed sleep transition can take up to the next probe to appear.
+Short jobs may be missed. The sampler targets each eligible PCI address
+individually, though vendor driver initialization can still affect other GPUs.
+
 Hybrid AMD iGPU + NVIDIA dGPU systems list both, with the bar's GPU metrics
 following the card with the most VRAM.
 

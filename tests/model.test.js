@@ -349,10 +349,11 @@ if (!CI) {
   assert.ok(sample.swaps.length >= 0)
 }
 
-// Batteries: energies in µWh, power in µW; desktops parse to an empty list
-// and a null summary (this machine's mouse battery is filtered by scope).
-assert.deepStrictEqual(sample.batteries, [], "no system battery on this desktop")
-assert.strictEqual(Model.batterySummary(sample.batteries), null)
+// Exercise the desktop case on battery-powered test hosts too.
+const desktop = Model.parseSample("###BAT\n###END")
+assert.deepStrictEqual(desktop.batteries, [])
+assert.strictEqual(Model.batterySummary(desktop.batteries), null)
+assert.ok(sample.batteries.every(b => b.name && b.status), "live system batteries")
 const bats = Model.parseBattery(["BAT0|Discharging|76|43200000|57000000|60500000|8300000|DELL XYZ"])
 assert.strictEqual(bats.length, 1)
 assert.strictEqual(bats[0].status, "Discharging")
@@ -1105,6 +1106,8 @@ assert.strictEqual(Model.killArgs({ pid: "42", user: "me", comm: "x" }, "-9; reb
   settle()
   assert.ok(!alive(long.pid), "killed")
 }
+
+require("./nvidia.test.js")
 
 console.log("bar text:", barText)
 console.log("cpu temp:", Model.fmtTemp(barData.cpuTemp), "gpus:", sample.gpus.length,

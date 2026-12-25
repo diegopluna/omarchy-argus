@@ -29,12 +29,14 @@ panel=""
 fast=""
 procs=""
 netinfo=""
+nvquiet=" "
 for arg in "${@:2}"; do
   case "$arg" in
     panel) panel="panel" ;;
     fast) fast="fast" ;;
     procs) procs="procs" ;;
     netinfo) netinfo="netinfo" ;;
+    nvquiet=*) nvquiet+="${arg#nvquiet=} " ;;
   esac
 done
 if [ "$mode" = "all" ]; then
@@ -375,31 +377,27 @@ for c in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
   echo "${c##*/card}|$temp|$power"
 done
 
-echo '###NVIDIA'
-# The proprietary NVIDIA driver exposes no gpu_busy_percent/vram sysfs, so
-# query nvidia-smi instead — but only when the driver is actually loaded
-# (/proc/driver/nvidia exists), so machines with a stray nvidia-smi binary
-# never pay for a failing call. And never while every NVIDIA card is
-# runtime-suspended: waking the dGPU for a poll would keep it from ever
-# sleeping on Optimus laptops. "suspended" tells Model.js to keep showing
-# the last known values as asleep.
+# Each monitor sends its quiet PCI addresses as ordinary flags (also over
+# SSH). Check sysfs even during backoff so a sleep/wake cycle resets it.
+# A global NVML query can touch sleeping siblings, so target one BDF at a time.
+echo '###NVPOWER'
 if [ -e /proc/driver/nvidia/version ] && command -v nvidia-smi >/dev/null 2>&1; then
-  awake=0
-  found=0
-  for g in /proc/driver/nvidia/gpus/*/; do
+  for g in /proc/driver/nvidia/gpus/*; do
     [ -d "$g" ] || continue
-    found=1
-    gpath=${g%/}
-    s=""; rline "/sys/bus/pci/devices/${gpath##*/}/power/runtime_status" && s=$REPLY
-    [ "$s" = "suspended" ] || awake=1
+    bdf=${g##*/}
+    pm=/sys/bus/pci/devices/$bdf/power
+    rline "$pm/runtime_status"; status=$REPLY
+    rline "$pm/control"; control=$REPLY
+    row=""
+    if [[ $status == active || $status == unsupported || ( -z $status && $control == on ) ]]; then
+      if [[ $control == on || $status == unsupported || $nvquiet != *" $bdf "* ]]; then
+        row=$(timeout 3 nvidia-smi -i "$bdf" \
+          --query-gpu=utilization.memory,utilization.encoder,utilization.decoder,pstate,index,name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw \
+          --format=csv,noheader,nounits 2>/dev/null) || row=""
+      fi
+    fi
+    printf '%s|%s|%s|%s\n' "$bdf" "$status" "$control" "$row"
   done
-  if [ "$found" = 0 ] || [ "$awake" = 1 ]; then
-    timeout 3 nvidia-smi \
-      --query-gpu=index,name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw \
-      --format=csv,noheader,nounits 2>/dev/null
-  else
-    echo "suspended"
-  fi
 fi
 
 # Top processes are only visible in the open panel; skip them on the

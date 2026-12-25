@@ -69,9 +69,8 @@ Scope {
   property var _prevNet: null
   property var _prevIo: null
   property double _prevTime: 0
-  // Last awake NVIDIA readings, replayed as "asleep" while the card is
-  // runtime-suspended and the sampler refuses to wake it.
-  property var _lastNvidia: []
+  // One independent runtime-PM policy per local or remote monitor.
+  property var _nvState: {}
 
   // Derived state the UI binds to.
   property string host: ""
@@ -268,7 +267,7 @@ Scope {
         if (lastTab === "PROC") args.push("procs")
         if (force || _tickCount % 5 === 1 || Object.keys(netInfo).length === 0) args.push("netinfo")
       }
-      _dynArgs = args
+      _dynArgs = args.concat(Model.nvidiaQuietArgs(_nvState, Date.now()))
       _sampleStartedAt = Date.now()
       proc.exitedWith = null
       proc.collected = null
@@ -279,7 +278,7 @@ Scope {
   function apply(text) {
     var now = Date.now()
     if (_staticParsed === null) _staticParsed = Model.parseSample(_staticText)
-    var parsed = Model.parseSample(text, _staticParsed)
+    var parsed = Model.parseSample(text, _staticParsed, _nvState, now)
     if (parsed.cpus.length === 0) return
     var hadPrev = _prevCpus !== null
 
@@ -349,16 +348,8 @@ Scope {
     battery = Model.batterySummary(parsed.batteries)
     nvidiaSuspended = parsed.nvidiaSuspended
 
+    _nvState = parsed.nvState
     var allGpus = parsed.gpus
-    if (parsed.nvidiaSuspended) {
-      for (var n = 0; n < _lastNvidia.length; n++) allGpus = allGpus.concat([Model.markGpuAsleep(_lastNvidia[n])])
-    } else {
-      var nvidia = []
-      for (var g = 0; g < allGpus.length; g++) {
-        if (String(allGpus[g].card).indexOf("nv") === 0) nvidia.push(allGpus[g])
-      }
-      _lastNvidia = nvidia
-    }
     gpus = allGpus
     primaryGpu = Model.primaryGpu(allGpus)
     if (parsed.temps.length > 0) cpuTempC = Model.cpuTemp(parsed.temps)
@@ -377,7 +368,7 @@ Scope {
       if (primaryGpu && isFinite(primaryGpu.powerW) && primaryGpu.powerW > 0) {
         gpuEnergyWh += primaryGpu.powerW * elapsedSec / 3600
       }
-      var gpuPowerNow = primaryGpu && isFinite(primaryGpu.powerW) && primaryGpu.powerW > 0 ? primaryGpu.powerW : 0
+      var gpuPowerNow = primaryGpu && primaryGpu.paused ? null : primaryGpu && isFinite(primaryGpu.powerW) && primaryGpu.powerW > 0 ? primaryGpu.powerW : 0
       gpuPowerHist = Model.pushHistory(gpuPowerHist, gpuPowerNow)
       if (gpuPowerNow > peakGpuPower) peakGpuPower = gpuPowerNow
       var cpuPowerNow = 0
@@ -393,13 +384,14 @@ Scope {
       cpuHist = Model.pushHistory(cpuHist, cpuPct)
       cpuTempHist = Model.pushHistory(cpuTempHist, isFinite(cpuTempC) ? cpuTempC : 0)
       memHist = Model.pushHistory(memHist, memPct)
-      gpuHist = Model.pushHistory(gpuHist, primaryGpu ? primaryGpu.busy : 0)
+      var gpuNow = primaryGpu && primaryGpu.paused ? null : primaryGpu ? primaryGpu.busy : 0
+      gpuHist = Model.pushHistory(gpuHist, gpuNow)
       netDownHist = Model.pushHistory(netDownHist, netDown)
       netUpHist = Model.pushHistory(netUpHist, netUp)
       ioReadHist = Model.pushHistory(ioReadHist, ioRead)
       ioWriteHist = Model.pushHistory(ioWriteHist, ioWrite)
       var tickValues = {
-        cpu: cpuPct, mem: memPct, gpu: primaryGpu ? primaryGpu.busy : 0,
+        cpu: cpuPct, mem: memPct, gpu: gpuNow,
         netDown: netDown, netUp: netUp, ioRead: ioRead, ioWrite: ioWrite,
         cpuPower: cpuPowerHist.length > 0 ? cpuPowerHist[cpuPowerHist.length - 1] : 0,
         gpuPower: gpuPowerHist.length > 0 ? gpuPowerHist[gpuPowerHist.length - 1] : 0,
